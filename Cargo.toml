@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 x11rb = "0.14"
+cairo-rs = "0.22"
 
 [profile.dev]
 opt-level = 1

@@ -39,13 +39,14 @@ cargo test
 ## Phase Status
 
 - **Phase 1**: Window creation, transparency, always-on-top, and WM_DELETE_WINDOW implemented.
-- Pending: placeholder rendering (Cairo), mouse drag handling, clean window close via window manager.
+- ✅ **Cairo Rendering** — placeholder cat drawn with Cairo ARGB32 surface, uploaded via XPutImage; true per-pixel alpha transparency; depth-32 ARGB visual; mouse drag and clean exit work. Phase 1 ✅ Complete.
 
 ## Architecture
 
-- `src/main.rs` — single-file implementation using x11rb 0.14
-- X11 protocol for window creation, properties (_NET_WM_WINDOW_OPACITY, _NET_WM_STATE_ABOVE), and event handling
-- Cairo planned for future rendering phases
+- `src/main.rs` — X11 window creation, EWMH properties, event loop, drag handling, and Cairo upload via XPutImage.
+- `src/cairo_render.rs` — draws the cat on a Cairo `ImageSurface (ARgb32, 128×128)` and provides pixel bytes ready for XPutImage upload. Pure Cairo path, no core X11 drawing.
+- `src/drag.rs` — drag state and `move_window` logic using X11 ConfigureWindow.
+- X11 protocol for window creation, properties (_NET_WM_WINDOW_OPACITY, _NET_WM_STATE_ABOVE), and event handling.
 
 ## Verification
 

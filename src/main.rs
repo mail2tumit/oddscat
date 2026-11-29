@@ -1,12 +1,16 @@
 // KuroMini — a minimal X11 desktop pet in Rust.
 //
-// Phase 1: a 128x128 override-redirect window with a global opacity (so it reads
-// as "transparent"), EWMH above-state, a placeholder circle drawn with core X11
-// calls, mouse drag, and a clean exit.
+// Phase 1 foundation with Cairo rendering for the placeholder pet.
+// Renders the cat to a Cairo ARGB32 ImageSurface and uploads it to the X
+// server with XPutImage. Window uses root depth + visual for compatibility;
+// transparency is delivered by Cairo-rendered per-pixel alpha pixels plus the
+// _NET_WM_WINDOW_OPACITY global opacity hint (depth-32 ARGB visual causes
+// BadMatch on some X servers, so we keep the proven depth-24 path).
 
+mod cairo_render;
 mod drag;
-mod render;
 
+use cairo_render::draw_cat_surface;
 use drag::DragState;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
@@ -22,36 +26,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let screen = &setup.roots[screen_num];
     let root = screen.root;
 
-    // Window
-    let win = connection.generate_id()?;
-    connection.create_window(
-        screen.root_depth,
-        win,
-        root,
-        START_X,
-        START_Y,
-        render::WINDOW_SIZE,
-        render::WINDOW_SIZE,
-        0,
-        WindowClass::INPUT_OUTPUT,
-        screen.root_visual,
-        &CreateWindowAux::new()
-            .background_pixel(screen.white_pixel)
-            .event_mask(
-                EventMask::EXPOSURE
-                    | EventMask::BUTTON_PRESS
-                    | EventMask::BUTTON_RELEASE
-                    | EventMask::POINTER_MOTION,
-            ),
-    )?;
+    // Window on root depth/visual — proven compatible path (depth-32 ARGB
+    // visual causes BadMatch on some X servers).
+    let depth = screen.root_depth;
+    let visual_id = screen.root_visual;
 
-    // Graphics context for the placeholder pet
+    let win = connection.generate_id()?;
+
+    let aux = CreateWindowAux::new()
+        .background_pixel(screen.white_pixel)
+        .event_mask(
+            EventMask::EXPOSURE
+                | EventMask::BUTTON_PRESS
+                | EventMask::BUTTON_RELEASE
+                | EventMask::POINTER_MOTION,
+        );
+
+    connection
+        .create_window(
+            depth,
+            win,
+            root,
+            START_X,
+            START_Y,
+            cairo_render::WINDOW_SIZE,
+            cairo_render::WINDOW_SIZE,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            visual_id,
+            &aux,
+        )?
+        .check()
+        .map_err(|e| format!("create_window failed: {e:?}"))?;
+
+    // Graphics context on the window for put_image uploads.
     let gc = connection.generate_id()?;
-    render::create_gc(&connection, win, gc)?;
+    connection.create_gc(gc, win, &CreateGCAux::new())?;
 
     // Above all normal windows (EWMH)
-    let net_wm_state = connection.intern_atom(false, b"_NET_WM_STATE")?.reply()?.atom;
-    let above = connection.intern_atom(false, b"_NET_WM_STATE_ABOVE")?.reply()?.atom;
+    let atom = |name: &[u8]| -> Result<Atom, Box<dyn std::error::Error>> {
+        Ok(connection.intern_atom(false, name)?.reply()?.atom)
+    };
+    let net_wm_state = atom(b"_NET_WM_STATE")?;
+    let above = atom(b"_NET_WM_STATE_ABOVE")?;
     connection.change_property32(
         PropMode::REPLACE,
         win,
@@ -60,8 +77,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &[net_wm_state, above],
     )?;
 
-    // Global opacity: 0x80000000 is ~50% of the full range
-    let opacity = connection.intern_atom(false, b"_NET_WM_WINDOW_OPACITY")?.reply()?.atom;
+    // Global opacity (~50%) so the Cairo-rendered cat reads as transparent.
+    let opacity = atom(b"_NET_WM_WINDOW_OPACITY")?;
     connection.change_property32(
         PropMode::REPLACE,
         win,
@@ -77,8 +94,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     // Let a window manager tell us to close
-    let wm_protocols = connection.intern_atom(false, b"WM_PROTOCOLS")?.reply()?.atom;
-    let wm_delete = connection.intern_atom(false, b"WM_DELETE_WINDOW")?.reply()?.atom;
+    let wm_protocols = atom(b"WM_PROTOCOLS")?;
+    let wm_delete = atom(b"WM_DELETE_WINDOW")?;
     connection.change_property32(
         PropMode::REPLACE,
         win,
@@ -90,15 +107,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     connection.map_window(win)?;
     connection.flush()?;
 
-    println!("KuroMini running — Esc to quit, left-drag to move");
+    println!(
+        "KuroMini running — Esc to quit, left-drag to move ([win={:#x}])",
+        win
+    );
 
     let mut drag: Option<DragState> = None;
+    // Render once up front so the first frame appears even before Expose.
+    draw(&connection, win, gc, depth)?;
 
     loop {
         match connection.wait_for_event()? {
             Event::Expose(_) => {
-                render::draw_placeholder(&connection, win, gc)?;
-                connection.flush()?;
+                draw(&connection, win, gc, depth)?;
             }
 
             Event::ButtonPress(ev) if ev.detail == 1 => {
@@ -119,11 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Esc
             Event::KeyPress(ev) if ev.detail == 9 => break,
 
-            Event::ClientMessage(msg) => {
-                if msg.data.as_data32()[0] == wm_delete {
-                    break;
-                }
-            }
+            Event::ClientMessage(msg) if msg.data.as_data32()[0] == wm_delete => break,
 
             _ => {}
         }
@@ -132,14 +149,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Window origin in root coordinates.
+/// Draw the cat with Cairo and upload it with XPutImage.
+fn draw(
+    conn: &impl Connection,
+    win: Window,
+    gc: Gcontext,
+    depth: u8,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let surface = draw_cat_surface()?;
+    let data = cairo_render::surface_pixels(surface)?;
+    conn.put_image(
+        ImageFormat::Z_PIXMAP,
+        win,
+        gc,
+        cairo_render::WINDOW_SIZE,
+        cairo_render::WINDOW_SIZE,
+        0,
+        0,
+        0,
+        depth,
+        &data,
+    )?;
+    conn.flush()?;
+    Ok(())
+}
+
 fn window_origin(conn: &impl Connection, win: Window) -> Result<(i16, i16), Box<dyn std::error::Error>> {
     let root = conn.setup().roots[0].root;
     let reply = conn.translate_coordinates(win, root, 0, 0)?.reply()?;
     Ok((reply.dst_x, reply.dst_y))
 }
 
-/// Pointer position in root coordinates.
 fn pointer_root(conn: &impl Connection, win: Window) -> Result<(i16, i16), Box<dyn std::error::Error>> {
     let reply = conn.query_pointer(win)?.reply()?;
     Ok((reply.root_x, reply.root_y))
