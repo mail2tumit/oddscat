@@ -1,6 +1,6 @@
 // KuroMini — a minimal X11 desktop pet in Rust.
 //
-// Phase 1 foundation with Cairo rendering for the placeholder pet.
+// Phase 1 foundation + Cairo rendering + Phase 2 animation loop.
 // Renders the cat to a Cairo ARGB32 ImageSurface and uploads it to the X
 // server with XPutImage. Window uses root depth + visual for compatibility;
 // transparency is delivered by Cairo-rendered per-pixel alpha pixels plus the
@@ -10,8 +10,9 @@
 mod cairo_render;
 mod drag;
 
-use cairo_render::draw_cat_surface;
+use cairo_render::{draw_cat_surface, PetState, Pose};
 use drag::DragState;
+use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
@@ -88,10 +89,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     // No window manager decorations
-    connection.change_window_attributes(
-        win,
-        &ChangeWindowAttributesAux::new().override_redirect(1),
-    )?;
+    connection
+        .change_window_attributes(win, &ChangeWindowAttributesAux::new().override_redirect(1))?;
 
     // Let a window manager tell us to close
     let wm_protocols = atom(b"WM_PROTOCOLS")?;
@@ -108,42 +107,94 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     connection.flush()?;
 
     println!(
-        "KuroMini running — Esc to quit, left-drag to move ([win={:#x}])",
+        "KuroMini running — Esc to quit, left-drag to move, idle 8s -> sleep ([win={:#x}])",
         win
     );
 
+    let start_time = Instant::now();
+    let mut last_interaction = Instant::now();
+    let mut last_draw: Instant;
+    let mut mouse: (f64, f64) = (0.0, 0.0);
     let mut drag: Option<DragState> = None;
-    // Render once up front so the first frame appears even before Expose.
-    draw(&connection, win, gc, depth)?;
+    let mut running = true;
 
-    loop {
-        match connection.wait_for_event()? {
-            Event::Expose(_) => {
-                draw(&connection, win, gc, depth)?;
-            }
+    // First frame.
+    let pose = Pose {
+        time: start_time.elapsed().as_secs_f64(),
+        state: PetState::Idle,
+        mouse,
+    };
+    draw(&connection, win, gc, depth, &pose)?;
+    last_draw = Instant::now();
 
-            Event::ButtonPress(ev) if ev.detail == 1 => {
-                let origin = window_origin(&connection, win)?;
-                let pointer = pointer_root(&connection, win)?;
-                drag = Some(DragState::begin(pointer, origin));
-            }
-
-            Event::ButtonRelease(_) => drag = None,
-
-            Event::MotionNotify(ev) => {
-                if let Some(state) = drag {
-                    drag::move_window(&connection, win, state.origin_for((ev.root_x, ev.root_y)))?;
-                    connection.flush()?;
+    while running {
+        // Drain all queued X events.
+        while let Ok(Some(ev)) = connection.poll_for_event() {
+            match ev {
+                Event::Expose(_) => {
+                    // Redraw happens in the frame pump below.
                 }
+
+                Event::ButtonPress(ev) if ev.detail == 1 => {
+                    last_interaction = Instant::now();
+                    let origin = window_origin(&connection, win)?;
+                    let pointer = pointer_root(&connection, win)?;
+                    drag = Some(DragState::begin(pointer, origin));
+                }
+
+                Event::ButtonRelease(_) => drag = None,
+
+                Event::MotionNotify(ev) => {
+                    last_interaction = Instant::now();
+                    // Update pose target for eye tracking.
+                    let w = cairo_render::WINDOW_SIZE as f64;
+                    mouse = (
+                        ((ev.event_x as f64) - w / 2.0) / (w / 2.0),
+                        ((ev.event_y as f64) - w / 2.0) / (w / 2.0),
+                    );
+                    mouse.0 = mouse.0.clamp(-1.0, 1.0);
+                    mouse.1 = mouse.1.clamp(-1.0, 1.0);
+                    if let Some(state) = drag {
+                        drag::move_window(
+                            &connection,
+                            win,
+                            state.origin_for((ev.root_x, ev.root_y)),
+                        )?;
+                        connection.flush()?;
+                    }
+                }
+
+                // Esc
+                Event::KeyPress(ev) if ev.detail == 9 => running = false,
+
+                Event::ClientMessage(msg) if msg.data.as_data32()[0] == wm_delete => {
+                    running = false
+                }
+
+                _ => {}
             }
-
-            // Esc
-            Event::KeyPress(ev) if ev.detail == 9 => break,
-
-            Event::ClientMessage(msg) if msg.data.as_data32()[0] == wm_delete => break,
-
-            _ => {}
         }
+
+        // State machine.
+        let idle_secs = last_interaction.elapsed().as_secs_f64();
+        let state = if idle_secs > 8.0 {
+            PetState::Sleep
+        } else {
+            PetState::Idle
+        };
+
+        // Frame pump ~30 FPS.
+        if last_draw.elapsed() >= Duration::from_millis(33) {
+            let pose = Pose {
+                time: start_time.elapsed().as_secs_f64(),
+                state,
+                mouse,
+            };
+            draw(&connection, win, gc, depth, &pose)?;
+            last_draw = Instant::now();
+        }
+
+        std::thread::sleep(Duration::from_millis(8));
     }
 
     Ok(())
@@ -155,8 +206,9 @@ fn draw(
     win: Window,
     gc: Gcontext,
     depth: u8,
+    pose: &Pose,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let surface = draw_cat_surface()?;
+    let surface = draw_cat_surface(pose)?;
     let data = cairo_render::surface_pixels(surface)?;
     conn.put_image(
         ImageFormat::Z_PIXMAP,
@@ -174,13 +226,19 @@ fn draw(
     Ok(())
 }
 
-fn window_origin(conn: &impl Connection, win: Window) -> Result<(i16, i16), Box<dyn std::error::Error>> {
+fn window_origin(
+    conn: &impl Connection,
+    win: Window,
+) -> Result<(i16, i16), Box<dyn std::error::Error>> {
     let root = conn.setup().roots[0].root;
     let reply = conn.translate_coordinates(win, root, 0, 0)?.reply()?;
     Ok((reply.dst_x, reply.dst_y))
 }
 
-fn pointer_root(conn: &impl Connection, win: Window) -> Result<(i16, i16), Box<dyn std::error::Error>> {
+fn pointer_root(
+    conn: &impl Connection,
+    win: Window,
+) -> Result<(i16, i16), Box<dyn std::error::Error>> {
     let reply = conn.query_pointer(win)?.reply()?;
     Ok((reply.root_x, reply.root_y))
 }

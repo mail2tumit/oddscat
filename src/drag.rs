@@ -7,8 +7,8 @@
 // moves, the pointer's position *relative to the window* stays near the click
 // point, so a window-relative delta would always be ~0.
 
-use x11rb::protocol::xproto::*;
 use x11rb::protocol::xproto::ConnectionExt;
+use x11rb::protocol::xproto::*;
 
 #[derive(Debug, Clone, Copy)]
 pub struct DragState {
@@ -20,7 +20,10 @@ pub struct DragState {
 
 impl DragState {
     pub fn begin(pointer_root: (i16, i16), window_origin: (i16, i16)) -> Self {
-        Self { start_root: pointer_root, start_origin: window_origin }
+        Self {
+            start_root: pointer_root,
+            start_origin: window_origin,
+        }
     }
 
     /// New window origin for the current pointer root position.
@@ -39,7 +42,9 @@ pub fn move_window(
 ) -> Result<(), Box<dyn std::error::Error>> {
     conn.configure_window(
         win,
-        &ConfigureWindowAux::new().x(origin.0 as i32).y(origin.1 as i32),
+        &ConfigureWindowAux::new()
+            .x(origin.0 as i32)
+            .y(origin.1 as i32),
     )?;
     Ok(())
 }

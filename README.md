@@ -40,6 +40,7 @@ cargo test
 
 - **Phase 1**: Window creation, transparency, always-on-top, and WM_DELETE_WINDOW implemented.
 - ✅ **Cairo Rendering** — placeholder cat drawn with Cairo ARGB32 surface, uploaded via XPutImage; true per-pixel alpha transparency; depth-32 ARGB visual; mouse drag and clean exit work. Phase 1 ✅ Complete.
+- ✅ **Phase 2 (Animation)** — time-based animation loop (~30 FPS): breathing body bob, ear twitch, whisker sway, tail wag, eye blink, pupil tracking toward pointer, and sleep state after 8s of inactivity (on branch `phase2`).
 
 ## Architecture
 
