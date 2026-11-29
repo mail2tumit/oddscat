@@ -15,9 +15,10 @@ pub const WINDOW_SIZE: u16 = 128;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PetState {
     Idle,
-    Sleep,
+    Typing,
     #[allow(dead_code)]
     Hunting,
+    Sleep,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -50,13 +51,26 @@ pub fn draw_cat_surface(
 
     // Animation parameters.
     let sleeping = pose.state == PetState::Sleep;
-    let bob = if sleeping { 0.0 } else { (t * 1.8).sin() * 1.5 };
+    let typing = pose.state == PetState::Typing;
+    let bob = if sleeping {
+        0.0
+    } else if typing {
+        (t * 3.2).sin() * 2.2
+    } else {
+        (t * 1.8).sin() * 1.5
+    };
     let ear_twitch = if sleeping {
         0.0
     } else {
         (t * 0.6).sin() * 0.12
     };
-    let whisker_sway = if sleeping { 0.0 } else { (t * 1.3).sin() * 2.0 };
+    let whisker_sway = if sleeping {
+        0.0
+    } else if typing {
+        (t * 2.0).sin() * 4.0
+    } else {
+        (t * 1.3).sin() * 2.0
+    };
     let tail_wag = if sleeping { 0.0 } else { (t * 2.5).sin() * 6.0 };
 
     // Blink: close eyes briefly every ~3.3s.

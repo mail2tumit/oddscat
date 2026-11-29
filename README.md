@@ -19,6 +19,9 @@ cargo run
 # with a skin file (hot-reloads on edit):
 ./target/debug/kuro-mini --skin skins/default.toml
 ./target/debug/kuro-mini --skin /path/to/skin.toml
+
+# global input (KPM + typing animation; privacy-sensitive, opt-in):
+./target/debug/kuro-mini --global-input
 ```
 
 ## Clean
@@ -46,6 +49,7 @@ cargo test
 - ✅ **Cairo Rendering** — placeholder cat drawn with Cairo ARGB32 surface, uploaded via XPutImage; true per-pixel alpha transparency; depth-32 ARGB visual; mouse drag and clean exit work. Phase 1 ✅ Complete.
 - ✅ **Phase 2 (Animation)** — time-based animation loop (~30 FPS): breathing body bob, ear twitch, whisker sway, tail wag, eye blink, pupil tracking toward pointer, and sleep state after 8s of inactivity (on branch `phase2`).
 - ✅ **Phase 2 (Skin System)** — TOML skin format (colors + geometry), `--skin` CLI flag, built-in default, hot-reload via file mtime polling, example `skins/default.toml`.
+- ✅ **Phase 2 (Global Input)** — opt-in `--global-input` using X11 RECORD extension (no /dev/input, no root); KPM counter + typing/hunting animation states; privacy-sensitive.
 
 ## Architecture
 

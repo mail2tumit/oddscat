@@ -9,10 +9,12 @@
 
 mod cairo_render;
 mod drag;
+mod input;
 mod skin;
 
 use cairo_render::{draw_cat_surface, PetState, Pose};
 use drag::DragState;
+use input::InputKind;
 use skin::{resolve_skin_path, SkinManager};
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
@@ -114,8 +116,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let args: Vec<String> = std::env::args().collect();
+    let global_input = args.iter().any(|a| a == "--global-input");
     let skin_path = resolve_skin_path(&args[1..]);
     let mut skin_manager = SkinManager::new(skin_path.clone());
+
+    let input_rx = if global_input {
+        println!("KuroMini global input: ENABLED (XRecord) — privacy-sensitive");
+        Some(input::start())
+    } else {
+        println!("KuroMini global input: disabled (pass --global-input to enable)");
+        None
+    };
     if let Some(p) = &skin_path {
         println!("KuroMini skin: {}", p.display());
     } else {
@@ -124,6 +135,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let start_time = Instant::now();
     let mut last_interaction = Instant::now();
+    let mut last_global_input: Option<Instant> = None;
+    let mut last_global_kind: Option<InputKind> = None;
+    let mut key_times: Vec<Instant> = Vec::new();
+    let mut last_kpm_report = Instant::now();
     let mut last_draw: Instant;
     let mut mouse: (f64, f64) = (0.0, 0.0);
     let mut drag: Option<DragState> = None;
@@ -139,6 +154,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     last_draw = Instant::now();
 
     while running {
+        // Drain global input events (if enabled).
+        if let Some(rx) = &input_rx {
+            while let Ok(kind) = rx.try_recv() {
+                last_global_input = Some(Instant::now());
+                last_global_kind = Some(kind);
+                if let InputKind::Key = kind {
+                    key_times.push(Instant::now());
+                }
+            }
+            // Prune key times older than 60s.
+            let cutoff = Instant::now() - Duration::from_secs(60);
+            key_times.retain(|t| *t >= cutoff);
+            // Periodic KPM report.
+            if last_kpm_report.elapsed() >= Duration::from_secs(10) {
+                println!("KPM (last 60s): {}", key_times.len());
+                last_kpm_report = Instant::now();
+            }
+        }
+
         // Drain all queued X events.
         while let Ok(Some(ev)) = connection.poll_for_event() {
             match ev {
@@ -188,8 +222,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // State machine.
         let idle_secs = last_interaction.elapsed().as_secs_f64();
-        let state = if idle_secs > 8.0 {
+        let global_recent = last_global_input
+            .map(|t| t.elapsed().as_secs_f64())
+            .unwrap_or(f64::MAX);
+        let state = if idle_secs > 8.0 && global_recent > 8.0 {
             PetState::Sleep
+        } else if global_recent < 2.0 && matches!(last_global_kind, Some(InputKind::Key)) {
+            PetState::Typing
+        } else if global_recent < 1.0 && matches!(last_global_kind, Some(InputKind::Button)) {
+            PetState::Hunting
         } else {
             PetState::Idle
         };
