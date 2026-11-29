@@ -1,0 +1,18 @@
+[meta]
+name = "KuroMini Default"
+version = 1
+
+[colors]
+body = [0.18, 0.18, 0.22, 1.0]
+ear_inner = [0.55, 0.45, 0.40, 1.0]
+eye = [0.95, 0.85, 0.20, 1.0]
+whisker = [0.85, 0.85, 0.90, 0.35]
+nose = [0.85, 0.30, 0.30, 1.0]
+pupil = [0.05, 0.05, 0.10, 1.0]
+
+[geometry]
+body_radius = 34.0
+head_radius = 24.0
+eye_radius = 4.0
+pupil_radius = 1.6
+nose_radius = 2.6
