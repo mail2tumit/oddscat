@@ -7,6 +7,7 @@
 // and the (normalised) pointer position for eye tracking. All motion is
 // time-based so the loop only has to redraw at ~30 FPS.
 
+use crate::skin::Skin;
 use cairo::{Context, Format, ImageSurface, LineCap, LineJoin};
 
 pub const WINDOW_SIZE: u16 = 128;
@@ -28,14 +29,12 @@ pub struct Pose {
     pub mouse: (f64, f64),
 }
 
-// Cat palette (all opaque unless noted).
-const CAT_BODY: (f64, f64, f64, f64) = (0.18, 0.18, 0.22, 1.0); // dark slate fur
-const CAT_EAR_INNER: (f64, f64, f64, f64) = (0.55, 0.45, 0.40, 1.0);
-const CAT_EYE: (f64, f64, f64, f64) = (0.95, 0.85, 0.20, 1.0); // amber
-const CAT_WHISKER: (f64, f64, f64, f64) = (0.85, 0.85, 0.90, 0.35);
-
-/// Draw the cat onto a fresh Cairo ARGB32 surface for the given pose.
-pub fn draw_cat_surface(pose: &Pose) -> Result<ImageSurface, Box<dyn std::error::Error>> {
+// Cat palette now lives in the Skin (see src/skin.rs).
+/// Draw the cat onto a fresh Cairo ARGB32 surface for the given pose and skin.
+pub fn draw_cat_surface(
+    pose: &Pose,
+    skin: &Skin,
+) -> Result<ImageSurface, Box<dyn std::error::Error>> {
     let surface = ImageSurface::create(Format::ARgb32, WINDOW_SIZE as i32, WINDOW_SIZE as i32)?;
     let cr = Context::new(&surface)?;
 
@@ -79,7 +78,12 @@ pub fn draw_cat_surface(pose: &Pose) -> Result<ImageSurface, Box<dyn std::error:
     cr.set_line_cap(LineCap::Round);
     cr.set_line_join(LineJoin::Round);
     cr.set_line_width(6.0);
-    cr.set_source_rgba(CAT_BODY.0, CAT_BODY.1, CAT_BODY.2, CAT_BODY.3);
+    cr.set_source_rgba(
+        skin.colors.body.r,
+        skin.colors.body.g,
+        skin.colors.body.b,
+        skin.colors.body.a,
+    );
     cr.move_to(cx - 28.0 + tail_wag * 0.2, cy + 8.0 + bob);
     cr.curve_to(
         cx - 46.0 + tail_wag,
@@ -92,16 +96,32 @@ pub fn draw_cat_surface(pose: &Pose) -> Result<ImageSurface, Box<dyn std::error:
     cr.stroke()?;
 
     // --- Body ---
-    cr.set_source_rgba(CAT_BODY.0, CAT_BODY.1, CAT_BODY.2, CAT_BODY.3);
-    cr.arc(cx, cy + 4.0 + bob, 34.0, 0.0, 2.0 * std::f64::consts::PI);
+    cr.set_source_rgba(
+        skin.colors.body.r,
+        skin.colors.body.g,
+        skin.colors.body.b,
+        skin.colors.body.a,
+    );
+    cr.arc(
+        cx,
+        cy + 4.0 + bob,
+        skin.geometry.body_radius,
+        0.0,
+        2.0 * std::f64::consts::PI,
+    );
     cr.fill()?;
 
     // --- Head ---
-    cr.set_source_rgba(CAT_BODY.0, CAT_BODY.1, CAT_BODY.2, CAT_BODY.3);
+    cr.set_source_rgba(
+        skin.colors.body.r,
+        skin.colors.body.g,
+        skin.colors.body.b,
+        skin.colors.body.a,
+    );
     cr.arc(
         cx,
         cy - 10.0 + bob * 0.5,
-        24.0,
+        skin.geometry.head_radius,
         0.0,
         2.0 * std::f64::consts::PI,
     );
@@ -114,7 +134,12 @@ pub fn draw_cat_surface(pose: &Pose) -> Result<ImageSurface, Box<dyn std::error:
         let tilt = ear_twitch * dx;
 
         // outer
-        cr.set_source_rgba(CAT_BODY.0, CAT_BODY.1, CAT_BODY.2, CAT_BODY.3);
+        cr.set_source_rgba(
+            skin.colors.body.r,
+            skin.colors.body.g,
+            skin.colors.body.b,
+            skin.colors.body.a,
+        );
         cr.move_to(ex, ey);
         cr.line_to(ex + dx * 8.0 + tilt * 6.0, ey - 22.0);
         cr.line_to(ex - dx * 8.0 + tilt * 6.0, ey - 4.0);
@@ -123,10 +148,10 @@ pub fn draw_cat_surface(pose: &Pose) -> Result<ImageSurface, Box<dyn std::error:
 
         // inner
         cr.set_source_rgba(
-            CAT_EAR_INNER.0,
-            CAT_EAR_INNER.1,
-            CAT_EAR_INNER.2,
-            CAT_EAR_INNER.3,
+            skin.colors.ear_inner.r,
+            skin.colors.ear_inner.g,
+            skin.colors.ear_inner.b,
+            skin.colors.ear_inner.a,
         );
         cr.move_to(ex, ey - 2.0);
         cr.line_to(ex + dx * 4.0 + tilt * 3.0, ey - 14.0);
@@ -138,35 +163,74 @@ pub fn draw_cat_surface(pose: &Pose) -> Result<ImageSurface, Box<dyn std::error:
     // --- Eyes ---
     let eye_y = cy - 14.0 + bob * 0.5;
     // eye sockets (dark)
-    cr.set_source_rgba(0.05, 0.05, 0.10, 1.0);
-    cr.arc(cx - 7.0, eye_y, 4.2, 0.0, 2.0 * std::f64::consts::PI);
+    cr.set_source_rgba(
+        skin.colors.pupil.r,
+        skin.colors.pupil.g,
+        skin.colors.pupil.b,
+        skin.colors.pupil.a,
+    );
+    cr.arc(
+        cx - 7.0,
+        eye_y,
+        skin.geometry.eye_radius + 0.2,
+        0.0,
+        2.0 * std::f64::consts::PI,
+    );
     cr.fill()?;
-    cr.arc(cx + 7.0, eye_y, 4.2, 0.0, 2.0 * std::f64::consts::PI);
+    cr.arc(
+        cx + 7.0,
+        eye_y,
+        skin.geometry.eye_radius + 0.2,
+        0.0,
+        2.0 * std::f64::consts::PI,
+    );
     cr.fill()?;
 
     if !sleeping {
         // amber iris (scaled by blink)
-        cr.set_source_rgba(CAT_EYE.0, CAT_EYE.1, CAT_EYE.2, CAT_EYE.3);
+        cr.set_source_rgba(
+            skin.colors.eye.r,
+            skin.colors.eye.g,
+            skin.colors.eye.b,
+            skin.colors.eye.a,
+        );
         cr.save()?;
         cr.translate(cx - 7.0, eye_y);
         cr.scale(1.0, eye_open);
-        cr.arc(0.0, 0.0, 3.6, 0.0, 2.0 * std::f64::consts::PI);
+        cr.arc(
+            0.0,
+            0.0,
+            skin.geometry.eye_radius - 0.4,
+            0.0,
+            2.0 * std::f64::consts::PI,
+        );
         cr.fill()?;
         cr.restore()?;
 
         cr.save()?;
         cr.translate(cx + 7.0, eye_y);
         cr.scale(1.0, eye_open);
-        cr.arc(0.0, 0.0, 3.6, 0.0, 2.0 * std::f64::consts::PI);
+        cr.arc(
+            0.0,
+            0.0,
+            skin.geometry.eye_radius - 0.4,
+            0.0,
+            2.0 * std::f64::consts::PI,
+        );
         cr.fill()?;
         cr.restore()?;
 
         // pupils
-        cr.set_source_rgba(0.05, 0.05, 0.10, 1.0);
+        cr.set_source_rgba(
+            skin.colors.pupil.r,
+            skin.colors.pupil.g,
+            skin.colors.pupil.b,
+            skin.colors.pupil.a,
+        );
         cr.arc(
             cx - 7.0 + pupil_dx,
             eye_y + pupil_dy,
-            1.6,
+            skin.geometry.pupil_radius,
             0.0,
             2.0 * std::f64::consts::PI,
         );
@@ -174,14 +238,19 @@ pub fn draw_cat_surface(pose: &Pose) -> Result<ImageSurface, Box<dyn std::error:
         cr.arc(
             cx + 7.0 + pupil_dx,
             eye_y + pupil_dy,
-            1.6,
+            skin.geometry.pupil_radius,
             0.0,
             2.0 * std::f64::consts::PI,
         );
         cr.fill()?;
     } else {
         // closed eyes: small arcs
-        cr.set_source_rgba(0.05, 0.05, 0.10, 1.0);
+        cr.set_source_rgba(
+            skin.colors.pupil.r,
+            skin.colors.pupil.g,
+            skin.colors.pupil.b,
+            skin.colors.pupil.a,
+        );
         cr.set_line_width(1.6);
         cr.move_to(cx - 10.0, eye_y);
         cr.curve_to(
@@ -206,11 +275,16 @@ pub fn draw_cat_surface(pose: &Pose) -> Result<ImageSurface, Box<dyn std::error:
     }
 
     // --- Nose ---
-    cr.set_source_rgba(0.85, 0.30, 0.30, 1.0);
+    cr.set_source_rgba(
+        skin.colors.nose.r,
+        skin.colors.nose.g,
+        skin.colors.nose.b,
+        skin.colors.nose.a,
+    );
     cr.arc(
         cx,
         cy - 6.0 + bob * 0.5,
-        2.6,
+        skin.geometry.nose_radius,
         0.0,
         2.0 * std::f64::consts::PI,
     );
@@ -225,7 +299,12 @@ pub fn draw_cat_surface(pose: &Pose) -> Result<ImageSurface, Box<dyn std::error:
     cr.stroke()?;
 
     // --- Whiskers ---
-    cr.set_source_rgba(CAT_WHISKER.0, CAT_WHISKER.1, CAT_WHISKER.2, CAT_WHISKER.3);
+    cr.set_source_rgba(
+        skin.colors.whisker.r,
+        skin.colors.whisker.g,
+        skin.colors.whisker.b,
+        skin.colors.whisker.a,
+    );
     cr.set_line_width(1.0);
     for dy in [-4.0, 0.0, 4.0] {
         cr.move_to(cx - 14.0, cy + dy + bob * 0.5);

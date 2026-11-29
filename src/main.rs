@@ -9,9 +9,11 @@
 
 mod cairo_render;
 mod drag;
+mod skin;
 
 use cairo_render::{draw_cat_surface, PetState, Pose};
 use drag::DragState;
+use skin::{resolve_skin_path, SkinManager};
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
@@ -111,6 +113,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         win
     );
 
+    let args: Vec<String> = std::env::args().collect();
+    let skin_path = resolve_skin_path(&args[1..]);
+    let mut skin_manager = SkinManager::new(skin_path.clone());
+    if let Some(p) = &skin_path {
+        println!("KuroMini skin: {}", p.display());
+    } else {
+        println!("KuroMini skin: built-in default");
+    }
+
     let start_time = Instant::now();
     let mut last_interaction = Instant::now();
     let mut last_draw: Instant;
@@ -124,7 +135,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state: PetState::Idle,
         mouse,
     };
-    draw(&connection, win, gc, depth, &pose)?;
+    draw(&connection, win, gc, depth, &pose, skin_manager.skin())?;
     last_draw = Instant::now();
 
     while running {
@@ -185,12 +196,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Frame pump ~30 FPS.
         if last_draw.elapsed() >= Duration::from_millis(33) {
+            skin_manager.poll();
             let pose = Pose {
                 time: start_time.elapsed().as_secs_f64(),
                 state,
                 mouse,
             };
-            draw(&connection, win, gc, depth, &pose)?;
+            draw(&connection, win, gc, depth, &pose, skin_manager.skin())?;
             last_draw = Instant::now();
         }
 
@@ -207,8 +219,9 @@ fn draw(
     gc: Gcontext,
     depth: u8,
     pose: &Pose,
+    skin: &skin::Skin,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let surface = draw_cat_surface(pose)?;
+    let surface = draw_cat_surface(pose, skin)?;
     let data = cairo_render::surface_pixels(surface)?;
     conn.put_image(
         ImageFormat::Z_PIXMAP,
