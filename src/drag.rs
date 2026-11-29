@@ -48,3 +48,20 @@ pub fn move_window(
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_delta_origin() {
+        let st = DragState::begin((100, 100), (50, 60));
+        assert_eq!(st.origin_for((110, 90)), (60, 50));
+    }
+
+    #[test]
+    fn drag_zero_movement() {
+        let st = DragState::begin((10, 20), (30, 40));
+        assert_eq!(st.origin_for((10, 20)), (30, 40));
+    }
+}

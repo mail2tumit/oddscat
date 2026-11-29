@@ -8,6 +8,9 @@ x11rb = { version = "0.14", features = ["record", "xinput"] }
 cairo-rs = "0.22"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
 
 [profile.dev]
 opt-level = 1
